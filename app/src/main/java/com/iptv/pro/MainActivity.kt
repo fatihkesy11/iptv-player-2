@@ -25,7 +25,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +37,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,7 +68,6 @@ data class IptvUser(
 )
 
 // ================= KALICI DEPOLAMA =================
-// Kullanıcılar SharedPreferences'a kaydedilir, uygulama kapatılsa bile silinmez
 object UserStorage {
     private const val PREFS_NAME = "iptv_pro_prefs"
     private const val KEY_USERS = "users"
@@ -152,12 +154,18 @@ fun IptvApp() {
     var totalLinks by remember { mutableStateOf(0) }
     var workingLinks by remember { mutableStateOf(0) }
 
+    // Link kontrol durumu
+    var isCheckingLinks by remember { mutableStateOf(false) }
+    var checkProgress by remember { mutableStateOf(0) }
+    var checkTotal by remember { mutableStateOf(0) }
+    var removedCount by remember { mutableStateOf(0) }
+    var showCheckResult by remember { mutableStateOf(false) }
+
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply { playWhenReady = true }
     }
     DisposableEffect(Unit) { onDispose { exoPlayer.release() } }
 
-    // Kanal yükleme fonksiyonu
     val loadChannelsForUser: (IptvUser) -> Unit = { user ->
         isLoadingChannels = true
         channels = emptyList()
@@ -177,6 +185,7 @@ fun IptvApp() {
     when (currentScreen) {
         ScreenState.HOME -> HomeScreen(
             userCount = users.size,
+            activeCount = users.count { it.isActive },
             onLiveTv = {
                 currentContentType = ContentType.LIVE
                 currentScreen = ScreenState.CONTENT
@@ -205,6 +214,11 @@ fun IptvApp() {
         ScreenState.USERS -> UsersScreen(
             users = users,
             selectedUser = selectedUser,
+            isCheckingLinks = isCheckingLinks,
+            checkProgress = checkProgress,
+            checkTotal = checkTotal,
+            removedCount = removedCount,
+            showCheckResult = showCheckResult,
             onUserSelect = { user ->
                 selectedUser = user
                 currentScreen = ScreenState.HOME
@@ -216,6 +230,27 @@ fun IptvApp() {
                 if (selectedUser?.id == user.id) selectedUser = null
             },
             onAddClick = { currentScreen = ScreenState.ADD_PLAYLISTS },
+            onCheckLinks = {
+                isCheckingLinks = true
+                checkProgress = 0
+                checkTotal = users.size
+                removedCount = 0
+                coroutineScope.launch {
+                    val validUsers = mutableListOf<IptvUser>()
+                    var removed = 0
+                    for ((index, user) in users.withIndex()) {
+                        checkProgress = index + 1
+                        val isValid = testPlaylistUrl(user.playlistUrl)
+                        if (isValid) validUsers.add(user) else removed++
+                    }
+                    users = validUsers
+                    UserStorage.save(context, validUsers)
+                    removedCount = removed
+                    isCheckingLinks = false
+                    showCheckResult = true
+                }
+            },
+            onDismissResult = { showCheckResult = false },
             onBack = { currentScreen = ScreenState.HOME }
         )
 
@@ -301,6 +336,7 @@ fun IptvApp() {
 @Composable
 fun HomeScreen(
     userCount: Int,
+    activeCount: Int,
     onLiveTv: () -> Unit,
     onMovies: () -> Unit,
     onSeries: () -> Unit,
@@ -308,31 +344,40 @@ fun HomeScreen(
     onSettings: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF0D1B2A)).padding(32.dp)
+        modifier = Modifier.fillMaxSize().background(Color(0xFF0D1B2A)).padding(24.dp)
     ) {
-        Text(
-            text = "IPTV PRO",
-            color = Color.White,
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        Text(
-            text = "Hoş geldiniz",
-            color = Color.Gray,
-            fontSize = 14.sp,
-            modifier = Modifier.padding(bottom = 32.dp)
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "IPTV PRO",
+                    color = Color.White,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Aktif Kullanıcı: $activeCount / $userCount",
+                    color = Color(0xFF00A8FF),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            HomeCard("CANLI TV", Icons.Default.PlayArrow, Color(0xFFE50914), "$userCount hesap", Modifier.weight(1f).height(240.dp), onLiveTv)
-            HomeCard("FİLMLER", Icons.Default.Star, Color(0xFFFF9800), "VOD", Modifier.weight(1f).height(240.dp), onMovies)
-            HomeCard("DİZİLER", Icons.Default.ThumbUp, Color(0xFF9C27B0), "Sezonlar", Modifier.weight(1f).height(240.dp), onSeries)
-            HomeCard("KULLANICILAR", Icons.Default.Person, Color(0xFF2196F3), "$userCount hesap", Modifier.weight(1f).height(240.dp), onUsers)
-            HomeCard("AYARLAR", Icons.Default.Settings, Color(0xFF607D8B), "Yapılandırma", Modifier.weight(1f).height(240.dp), onSettings)
+            HomeCard("CANLI TV", Icons.Default.PlayArrow, Color(0xFFE50914), "Canlı Yayınlar", Modifier.weight(1f).height(200.dp), onLiveTv)
+            HomeCard("FİLMLER", Icons.Default.Star, Color(0xFFFF9800), "VOD Kütüphanesi", Modifier.weight(1f).height(200.dp), onMovies)
+            HomeCard("DİZİLER", Icons.Default.ThumbUp, Color(0xFF9C27B0), "Sezonlar & Bölümler", Modifier.weight(1f).height(200.dp), onSeries)
+            HomeCard("KULLANICILAR", Icons.Default.Person, Color(0xFF2196F3), "$userCount Hesap", Modifier.weight(1f).height(200.dp), onUsers)
+            HomeCard("AYARLAR", Icons.Default.Settings, Color(0xFF607D8B), "Yapılandırma", Modifier.weight(1f).height(200.dp), onSettings)
         }
     }
 }
@@ -356,7 +401,7 @@ fun HomeCard(
             )
             .clickable { onClick() }
             .focusable()
-            .padding(20.dp),
+            .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -364,13 +409,13 @@ fun HomeCard(
                 imageVector = icon,
                 contentDescription = title,
                 tint = Color.White,
-                modifier = Modifier.size(56.dp)
+                modifier = Modifier.size(48.dp)
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = title,
                 color = Color.White,
-                fontSize = 18.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
@@ -378,7 +423,7 @@ fun HomeCard(
             Text(
                 text = subtitle,
                 color = Color.White.copy(alpha = 0.8f),
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 textAlign = TextAlign.Center
             )
         }
@@ -390,63 +435,138 @@ fun HomeCard(
 fun UsersScreen(
     users: List<IptvUser>,
     selectedUser: IptvUser?,
+    isCheckingLinks: Boolean,
+    checkProgress: Int,
+    checkTotal: Int,
+    removedCount: Int,
+    showCheckResult: Boolean,
     onUserSelect: (IptvUser) -> Unit,
     onUserDelete: (IptvUser) -> Unit,
     onAddClick: () -> Unit,
+    onCheckLinks: () -> Unit,
+    onDismissResult: () -> Unit,
     onBack: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF0D1B2A)).padding(24.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Geri", tint = Color.White)
+    val activeCount = users.count { it.isActive }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0D1B2A))) {
+        Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Geri", tint = Color.White)
+                    }
+                    Column {
+                        Text(
+                            text = "KULLANICILAR",
+                            color = Color.White,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Toplam: ${users.size} | Aktif: $activeCount",
+                            color = Color.Gray,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
-                Text(
-                    text = "KULLANICILAR",
-                    color = Color.White,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onCheckLinks,
+                        modifier = Modifier.height(48.dp),
+                        enabled = users.isNotEmpty() && !isCheckingLinks
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color(0xFF00A8FF))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("LİNK KONTROL", color = Color(0xFF00A8FF))
+                    }
+                    Button(onClick = onAddClick, modifier = Modifier.height(48.dp)) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("TOPLU LİNK EKLE")
+                    }
+                }
             }
-            Button(onClick = onAddClick, modifier = Modifier.height(48.dp)) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("TOPLU LİNK EKLE")
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (users.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Person, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(64.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text("Henüz kullanıcı eklenmedi", color = Color.Gray, fontSize = 16.sp)
+                        Text("Sağ üstteki butonla toplu link ekleyebilirsiniz", color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 320.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(users) { user ->
+                        UserCard(
+                            user = user,
+                            isSelected = selectedUser?.id == user.id,
+                            onClick = { onUserSelect(user) },
+                            onDelete = { onUserDelete(user) }
+                        )
+                    }
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        if (users.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.Person, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(64.dp))
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("Henüz kullanıcı eklenmedi", color = Color.Gray, fontSize = 16.sp)
-                    Text("Sağ üstteki butonla toplu link ekleyebilirsiniz", color = Color.Gray, fontSize = 12.sp)
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 320.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Link kontrol overlay'i
+        if (isCheckingLinks) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f)),
+                contentAlignment = Alignment.Center
             ) {
-                items(users) { user ->
-                    UserCard(
-                        user = user,
-                        isSelected = selectedUser?.id == user.id,
-                        onClick = { onUserSelect(user) },
-                        onDelete = { onUserDelete(user) }
+                Column(
+                    modifier = Modifier.width(400.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1B263B)).padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("LİNKLER KONTROL EDİLİYOR", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(20.dp))
+                    CircularProgressIndicator(
+                        progress = { if (checkTotal > 0) checkProgress.toFloat() / checkTotal.toFloat() else 0f },
+                        modifier = Modifier.size(64.dp)
                     )
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text("İlerleme: $checkProgress / $checkTotal", color = Color.White, fontSize = 14.sp)
+                    Text("Çalışmayan linkler otomatik silinecek", color = Color.Gray, fontSize = 12.sp)
                 }
             }
+        }
+
+        // Kontrol sonuç dialog'u
+        if (showCheckResult) {
+            AlertDialog(
+                onDismissRequest = { onDismissResult() },
+                title = { Text("Kontrol Tamamlandı", color = Color.White) },
+                text = {
+                    Column {
+                        Text("Tüm kullanıcı linkleri kontrol edildi.", color = Color.White)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (removedCount > 0) {
+                            Text("$removedCount çalışmayan kullanıcı otomatik olarak silindi.", color = Color.Red, fontWeight = FontWeight.Bold)
+                        } else {
+                            Text("Tüm kullanıcılar aktif, silinen kullanıcı olmadı.", color = Color.Green)
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = { onDismissResult() }) {
+                        Text("TAMAM")
+                    }
+                },
+                containerColor = Color(0xFF1B263B)
+            )
         }
     }
 }
@@ -469,11 +589,11 @@ fun UserCard(
             )
             .clickable { onClick() }
             .focusable()
-            .padding(16.dp)
+            .padding(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF24344D)),
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF24344D)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Default.Person, contentDescription = null, tint = Color.White)
@@ -483,7 +603,7 @@ fun UserCard(
                 Text(
                     text = user.username,
                     color = Color.White,
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -491,18 +611,18 @@ fun UserCard(
                 Text(
                     text = "Bitiş: ${user.expiryDate}",
                     color = Color.Gray,
-                    fontSize = 12.sp
+                    fontSize = 11.sp
                 )
             }
             Text(
                 text = if (user.isActive) "AKTİF" else "PASİF",
                 color = if (user.isActive) Color.Green else Color.Red,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
             IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color.Red)
+                Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color.Red, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -523,7 +643,7 @@ fun AddPlaylistsScreen(onStartTest: (List<String>) -> Unit, onBack: () -> Unit) 
             Text(
                 text = "TOPLU LİNK EKLE",
                 color = Color.White,
-                fontSize = 24.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -535,7 +655,7 @@ fun AddPlaylistsScreen(onStartTest: (List<String>) -> Unit, onBack: () -> Unit) 
                 Text(
                     text = "Not defterinden kopyaladığın M3U/Xtream linklerini aşağıya yapıştır. Her satır bir link olmalı. Sistem sadece ÇALIŞAN linkleri ekleyecektir.",
                     color = Color.Gray,
-                    fontSize = 14.sp
+                    fontSize = 13.sp
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
@@ -550,17 +670,12 @@ fun AddPlaylistsScreen(onStartTest: (List<String>) -> Unit, onBack: () -> Unit) 
                 modifier = Modifier.width(250.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = "Nasıl çalışır?",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("Nasıl çalışır?", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("1. Linkleri yapıştır", color = Color.Gray, fontSize = 13.sp)
-                Text("2. TEST ET VE EKLE butonuna bas", color = Color.Gray, fontSize = 13.sp)
-                Text("3. Sistem her linki test eder", color = Color.Gray, fontSize = 13.sp)
-                Text("4. Sadece çalışanlar eklenir", color = Color.Gray, fontSize = 13.sp)
+                Text("1. Linkleri yapıştır", color = Color.Gray, fontSize = 12.sp)
+                Text("2. TEST ET VE EKLE butonuna bas", color = Color.Gray, fontSize = 12.sp)
+                Text("3. Sistem her linki test eder", color = Color.Gray, fontSize = 12.sp)
+                Text("4. Sadece çalışanlar eklenir", color = Color.Gray, fontSize = 12.sp)
                 Spacer(modifier = Modifier.height(24.dp))
                 Button(
                     onClick = {
@@ -569,9 +684,9 @@ fun AddPlaylistsScreen(onStartTest: (List<String>) -> Unit, onBack: () -> Unit) 
                             onStartTest(lines)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) {
-                    Text("TEST ET VE EKLE", fontSize = 14.sp)
+                    Text("TEST ET VE EKLE", fontSize = 13.sp)
                 }
             }
         }
@@ -589,20 +704,20 @@ fun TestingScreen(progress: Int, total: Int, working: Int) {
             modifier = Modifier.width(400.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1B263B)).padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("LİNKLER TEST EDİLİYOR", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(24.dp))
+            Text("LİNKLER TEST EDİLİYOR", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(20.dp))
             CircularProgressIndicator(
                 progress = { if (total > 0) progress.toFloat() / total.toFloat() else 0f },
-                modifier = Modifier.size(80.dp)
+                modifier = Modifier.size(64.dp)
             )
-            Spacer(modifier = Modifier.height(24.dp))
-            Text("İlerleme: $progress / $total", color = Color.White, fontSize = 16.sp)
-            Text("Çalışan Link: $working", color = Color.Green, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(20.dp))
+            Text("İlerleme: $progress / $total", color = Color.White, fontSize = 14.sp)
+            Text("Çalışan Link: $working", color = Color.Green, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
 
-// ================= İÇERİK EKRANI (Canlı TV / Filmler / Diziler) =================
+// ================= İÇERİK EKRANI =================
 @Composable
 fun ContentScreen(
     contentType: ContentType,
@@ -624,9 +739,9 @@ fun ContentScreen(
     val filteredChannels = channels.filter { it.type == contentType }
     val categories = listOf("Tümü") + filteredChannels.map { it.category }.distinct()
     val visibleChannels = if (selectedCategory == "Tümü") filteredChannels else filteredChannels.filter { it.category == selectedCategory }
+    val gridMinSize = if (contentType == ContentType.LIVE) 150.dp else 180.dp
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0D1B2A))) {
-        // Üst bar
         Row(
             modifier = Modifier.fillMaxWidth().background(Color(0xFF1B263B)).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -634,25 +749,25 @@ fun ContentScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Geri", tint = Color.White)
             }
-            Text(text = title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(text = title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.weight(1f))
             Text(
                 text = if (user != null) "Kullanıcı: ${user.username}" else "Kullanıcı seçilmedi",
                 color = Color.Gray,
-                fontSize = 14.sp
+                fontSize = 13.sp
             )
             Spacer(modifier = Modifier.width(12.dp))
             TextButton(onClick = onChangeUser) {
-                Text("KULLANICI DEĞİŞTİR", color = Color(0xFF00A8FF), fontSize = 12.sp)
+                Text("KULLANICI DEĞİŞTİR", color = Color(0xFF00A8FF), fontSize = 11.sp)
             }
         }
 
         if (user == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.Person, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(64.dp))
+                    Icon(Icons.Default.Person, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(56.dp))
                     Spacer(modifier = Modifier.height(16.dp))
-                    Text("İçerik görüntülemek için önce kullanıcı ekleyin", color = Color.Gray, fontSize = 16.sp)
+                    Text("İçerik görüntülemek için önce kullanıcı ekleyin", color = Color.Gray, fontSize = 15.sp)
                     Spacer(modifier = Modifier.height(16.dp))
                     Button(onClick = onChangeUser) {
                         Text("KULLANICI EKLE")
@@ -662,19 +777,18 @@ fun ContentScreen(
         } else if (isLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(modifier = Modifier.size(64.dp))
+                    CircularProgressIndicator(modifier = Modifier.size(56.dp))
                     Spacer(modifier = Modifier.height(16.dp))
-                    Text("İçerikler yükleniyor...", color = Color.White, fontSize = 16.sp)
+                    Text("İçerikler yükleniyor...", color = Color.White, fontSize = 15.sp)
                 }
             }
         } else {
             Row(modifier = Modifier.fillMaxSize()) {
-                // Sol kategori menüsü
                 Column(
-                    modifier = Modifier.width(180.dp).fillMaxHeight().background(Color(0xFF1B263B)).padding(12.dp)
+                    modifier = Modifier.width(170.dp).fillMaxHeight().background(Color(0xFF1B263B)).padding(10.dp)
                 ) {
-                    Text("KATEGORİLER", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("KATEGORİLER", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(10.dp))
                     LazyColumn {
                         items(categories) { category ->
                             val isSelected = category == selectedCategory
@@ -686,12 +800,12 @@ fun ContentScreen(
                                     .background(if (isSelected) Color(0xFF00A8FF) else Color.Transparent)
                                     .clickable { onCategorySelect(category) }
                                     .focusable()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     text = category,
                                     color = if (isSelected) Color.Black else Color.White,
-                                    fontSize = 13.sp,
+                                    fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -700,14 +814,13 @@ fun ContentScreen(
                     }
                 }
 
-                // Sağ içerik grid'i
                 if (visibleChannels.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Bu kategoride içerik bulunamadı", color = Color.Gray, fontSize = 16.sp)
+                        Text("Bu kategoride içerik bulunamadı", color = Color.Gray, fontSize = 15.sp)
                     }
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 140.dp),
+                        columns = GridCells.Adaptive(minSize = gridMinSize),
                         modifier = Modifier.fillMaxSize().padding(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -722,34 +835,71 @@ fun ContentScreen(
     }
 }
 
+// ================= İÇERİK KARTI (Logo/Kapak destekli) =================
 @Composable
 fun ContentCard(channel: Channel, onClick: () -> Unit) {
+    val isVod = channel.type == ContentType.MOVIE || channel.type == ContentType.SERIES
+    val fallbackIcon = when (channel.type) {
+        ContentType.MOVIE -> Icons.Default.Star
+        ContentType.SERIES -> Icons.Default.ThumbUp
+        else -> Icons.Default.PlayArrow
+    }
+
     Box(
         modifier = Modifier
-            .height(110.dp)
+            .height(if (isVod) 180.dp else 120.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xFF1E1E1E))
             .clickable { onClick() }
-            .focusable()
-            .padding(10.dp),
+            .focusable(),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = null,
-                tint = Color(0xFF00A8FF),
-                modifier = Modifier.size(36.dp)
+        if (!channel.logo.isNullOrEmpty()) {
+            AsyncImage(
+                model = channel.logo,
+                contentDescription = channel.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                error = painterResource(id = android.R.drawable.ic_menu_report_image)
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = channel.name,
-                color = Color.White,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.7f))
+                    .padding(6.dp)
+            ) {
+                Text(
+                    text = channel.name,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(8.dp)
+            ) {
+                Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = null,
+                    tint = Color(0xFF00A8FF),
+                    modifier = Modifier.size(if (isVod) 44.dp else 32.dp)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = channel.name,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
@@ -774,7 +924,7 @@ fun PlayerScreen(exoPlayer: ExoPlayer, channelName: String, onBackClick: () -> U
             IconButton(onClick = onBackClick) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Geri", tint = Color.White)
             }
-            Text(text = channelName, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(text = channelName, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -787,33 +937,33 @@ fun SettingsScreen(onClearAll: () -> Unit, onBack: () -> Unit) {
             IconButton(onClick = onBack) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Geri", tint = Color.White)
             }
-            Text("AYARLAR", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("AYARLAR", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         Box(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1B263B)).padding(20.dp)
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1B263B)).padding(16.dp)
         ) {
             Column {
-                Text("Uygulama Bilgisi", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("IPTV Pro v1.0", color = Color.Gray, fontSize = 14.sp)
-                Text("Yatay ekran destekli IPTV oynatıcı", color = Color.Gray, fontSize = 12.sp)
+                Text("Uygulama Bilgisi", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("IPTV Pro v1.2", color = Color.Gray, fontSize = 13.sp)
+                Text("Yatay ekran destekli IPTV oynatıcı", color = Color.Gray, fontSize = 11.sp)
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Box(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1B263B)).padding(20.dp)
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1B263B)).padding(16.dp)
         ) {
             Column {
-                Text("Tehlikeli Bölge", color = Color.Red, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("Tüm kullanıcıları ve verileri kalıcı olarak siler.", color = Color.Gray, fontSize = 12.sp)
-                Spacer(modifier = Modifier.height(12.dp))
+                Text("Tehlikeli Bölge", color = Color.Red, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("Tüm kullanıcıları ve verileri kalıcı olarak siler.", color = Color.Gray, fontSize = 11.sp)
+                Spacer(modifier = Modifier.height(10.dp))
                 Button(
                     onClick = onClearAll,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
                 ) {
-                    Text("TÜM KULLANICILARI SİL", color = Color.White)
+                    Text("TÜM KULLANICILARI SİL", color = Color.White, fontSize = 12.sp)
                 }
             }
         }
