@@ -28,11 +28,21 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
-    - name: Fix File Names
+    - name: Fix Project Files and Properties
       run: |
+        # Boşluklu dosya isimlerini düzelt
         [ -f "build . gradle . kts" ] && mv "build . gradle . kts" "build.gradle.kts" || true
         [ -f "app/build . gradle . kts" ] && mv "app/build . gradle . kts" "app/build.gradle.kts" || true
         [ -f "app/proguard- rules .pro" ] && mv "app/proguard- rules .pro" "app/proguard-rules.pro" || true
+        
+        # Eksik olan gradle.properties dosyasını oluştur ve AndroidX ayarlarını ekle
+        if [ ! -f "gradle.properties" ]; then
+          touch gradle.properties
+        fi
+        echo "android.useAndroidX=true" >> gradle.properties
+        echo "android.enableJetifier=true" >> gradle.properties
+        echo "org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8" >> gradle.properties
+        echo "kotlin.code.style=official" >> gradle.properties
 
     - name: Build with Gradle
       run: ./gradlew :app:assembleDebug
