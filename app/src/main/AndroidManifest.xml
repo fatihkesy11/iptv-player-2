@@ -13,6 +13,7 @@
         android:label="IPTV Pro"
         android:supportsRtl="true"
         android:theme="@style/Theme.IPTVPro"
+        android:usesCleartextTraffic="true"
         tools:targetApi="31">
         
         <activity
