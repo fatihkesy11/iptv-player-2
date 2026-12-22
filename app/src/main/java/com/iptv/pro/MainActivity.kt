@@ -155,7 +155,7 @@ fun IptvApp() {
     val exoPlayer = remember { ExoPlayer.Builder(context).build().apply { playWhenReady = true } }
     DisposableEffect(Unit) { onDispose { exoPlayer.release() } }
 
-    // HATA DÜZELTME 1: 'when' ifadesi artık 'else' ile tamamen kapsayıcı (exhaustive)
+    // DÜZELTME 1: 'else' eklendi, artık tüm enum değerlerini kapsıyor
     BackHandler(enabled = currentScreen != ScreenState.HOME) {
         when (currentScreen) {
             ScreenState.PLAYER -> { exoPlayer.stop(); currentScreen = ScreenState.CONTENT }
@@ -185,6 +185,7 @@ fun IptvApp() {
             .mapValues { (_, chs) -> chs.groupBy { parseSeriesName(it.name).title } }
     }
 
+    // DÜZELTME 2: Ana 'when' bloğuna 'else' eklendi. Artık HIDE_CATEGORIES veya gelecekte eklenecek hiçbir şey hataya sebep olmayacak.
     when (currentScreen) {
         ScreenState.HOME -> HomeScreen(
             userCount = users.size, activeCount = users.count { it.isActive }, currentTime = currentTime,
@@ -283,6 +284,7 @@ fun IptvApp() {
             onClearAll = { users = emptyList(); selectedUser = null; UserStorage.save(context, emptyList()) }, 
             onBack = { currentScreen = ScreenState.HOME }
         )
+        else -> currentScreen = ScreenState.HOME // DÜZELTME 2: Tüm kapsayıcı güvenlik ağı
     }
 }
 
@@ -582,7 +584,6 @@ fun ContentGrid(channels: List<Channel>, minSize: androidx.compose.ui.unit.Dp, o
     }
 }
 
-// HATA DÜZELTME 2: 'flatten()' tip uyuşmazlığı, iç içe map'lerin doğru şekilde düzleştirilmesiyle çözüldü.
 @Composable
 fun SeriesBrowserScreen(seriesGrouped: Map<String, Map<String, List<Channel>>>, selectedPlatform: String, selectedSeriesTitle: String?, selectedSeasonNumber: Int?, isLoading: Boolean, user: IptvUser?, onPlatformSelect: (String) -> Unit, onSeriesSelect: (String) -> Unit, onSeasonSelect: (Int) -> Unit, onEpisodeClick: (Channel) -> Unit, onBack: () -> Unit, onChangeUser: () -> Unit) {
     var searchQuery by remember { mutableStateOf("") }
