@@ -74,6 +74,7 @@ data class IptvUser(
     val channelCount: Int = 0, val maxConnections: Int = 1, val activeConnections: Int = 0, val hiddenCategories: List<String> = emptyList()
 )
 data class SeriesInfo(val title: String, val season: Int, val episodeLabel: String)
+data class LinkTestResult(val isValid: Boolean, val maxConnections: Int, val activeConnections: Int)
 
 object UserStorage {
     private const val PREFS_NAME = "iptv_pro_prefs"
@@ -209,7 +210,12 @@ fun IptvApp() {
                     val valid = mutableListOf<IptvUser>(); var rem = 0
                     for ((idx, user) in users.withIndex()) {
                         checkProgress = idx + 1
-                        if (testPlaylistUrl(user.playlistUrl)) valid.add(user) else rem++
+                        val testResult = testPlaylistUrl(user.playlistUrl)
+                        if (testResult.isValid) {
+                            valid.add(user.copy(maxConnections = testResult.maxConnections, activeConnections = testResult.activeConnections))
+                        } else {
+                            rem++
+                        }
                     }
                     users = valid; UserStorage.save(context, valid); removedCount = rem; isCheckingLinks = false; showCheckResult = true
                 }
@@ -226,10 +232,15 @@ fun IptvApp() {
         } ?: run { currentScreen = ScreenState.USERS }
         ScreenState.QR_UPLOAD -> QrUploadScreen(onLinkReceived = { link ->
             coroutineScope.launch {
-                if (testPlaylistUrl(link)) {
-                    val newUser = IptvUser(UUID.randomUUID().toString(), "Kullanici_${users.size + 1}", link, generateRandomFutureDate(), true)
+                val testResult = testPlaylistUrl(link)
+                if (testResult.isValid) {
+                    val newUser = IptvUser(
+                        id = UUID.randomUUID().toString(), username = "Kullanici_${users.size + 1}", 
+                        playlistUrl = link, expiryDate = generateRandomFutureDate(), isActive = true,
+                        maxConnections = testResult.maxConnections, activeConnections = testResult.activeConnections
+                    )
                     val upd = users + newUser; users = upd; UserStorage.save(context, upd)
-                    Toast.makeText(context, "Link eklendi!", Toast.LENGTH_LONG).show(); currentScreen = ScreenState.USERS
+                    Toast.makeText(context, "Link ve bağlantı bilgileri eklendi!", Toast.LENGTH_LONG).show(); currentScreen = ScreenState.USERS
                 } else { Toast.makeText(context, "Link çalışmıyor!", Toast.LENGTH_LONG).show() }
             }
         }, onBack = { currentScreen = ScreenState.USERS })
@@ -239,8 +250,13 @@ fun IptvApp() {
                 val valid = mutableListOf<IptvUser>()
                 for ((idx, link) in links.withIndex()) {
                     testProgress = idx + 1
-                    if (testPlaylistUrl(link)) {
-                        valid.add(IptvUser(UUID.randomUUID().toString(), "Kullanici_${users.size + valid.size + 1}", link.trim(), generateRandomFutureDate(), true))
+                    val testResult = testPlaylistUrl(link)
+                    if (testResult.isValid) {
+                        valid.add(IptvUser(
+                            id = UUID.randomUUID().toString(), username = "Kullanici_${users.size + valid.size + 1}", 
+                            playlistUrl = link.trim(), expiryDate = generateRandomFutureDate(), isActive = true,
+                            maxConnections = testResult.maxConnections, activeConnections = testResult.activeConnections
+                        ))
                         workingLinks++
                     }
                 }
@@ -337,9 +353,9 @@ fun PremiumHeroBanner(onClick: () -> Unit) {
     ) {
         Box(modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFFE50914).copy(alpha = 0.8f), Color(0xFF000000)))))
         Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Bottom) {
-            Text("CANLI YAYINLAR", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
+            Text("SINIRSIZ EĞLENCE", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Black)
             Spacer(modifier = Modifier.height(8.dp))
-            Text("Binlerce kanal, kesintisiz ve yüksek çözünürlükte deneyim.", color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp, maxLines = 2)
+            Text("Binlerce kanal, film ve dizi. Kesintisiz ve yüksek çözünürlükte deneyim.", color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp, maxLines = 2)
             Spacer(modifier = Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
@@ -442,7 +458,13 @@ fun PremiumContentCard(channel: Channel, onClick: () -> Unit) {
         modifier = Modifier.width(if (isVod) 130.dp else 160.dp).height(if (isVod) 190.dp else 100.dp).scale(scale).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2F2F2F)).clickable { onClick() }
     ) {
         if (!channel.logo.isNullOrEmpty()) {
-            AsyncImage(model = ImageRequest.Builder(LocalContext.current).data(channel.logo).crossfade(true).build(), contentDescription = channel.name, modifier = Modifier.fillMaxSize(), contentScale = if (isVod) ContentScale.Crop else ContentScale.Fit, error = painterResource(id = android.R.drawable.ic_menu_report_image))
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current).data(channel.logo).crossfade(true).build(), 
+                contentDescription = channel.name, 
+                modifier = Modifier.fillMaxSize(), 
+                contentScale = if (isVod) ContentScale.Crop else ContentScale.Fit, 
+                error = painterResource(id = android.R.drawable.ic_menu_report_image)
+            )
         } else {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(Icons.Default.PlayCircle, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(40.dp)) }
         }
@@ -488,7 +510,7 @@ fun UsersScreen(users: List<IptvUser>, selectedUser: IptvUser?, isCheckingLinks:
         if (isCheckingLinks) {
             Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f)), contentAlignment = Alignment.Center) {
                 Column(modifier = Modifier.width(350.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF1B263B)).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("LİNKLER KONTROL EDİLİYOR", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("LİNKLER VE BAĞLANTILAR TEST EDİLİYOR", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(16.dp))
                     CircularProgressIndicator(progress = { if (checkTotal > 0) checkProgress.toFloat() / checkTotal.toFloat() else 0f }, modifier = Modifier.size(56.dp))
                     Spacer(modifier = Modifier.height(16.dp))
@@ -497,7 +519,7 @@ fun UsersScreen(users: List<IptvUser>, selectedUser: IptvUser?, isCheckingLinks:
             }
         }
         if (showCheckResult) {
-            AlertDialog(onDismissRequest = { onDismissResult() }, title = { Text("Kontrol Tamamlandı", color = Color.White) }, text = { Column { Text("Tüm linkler kontrol edildi.", color = Color.White, fontSize = 13.sp); Spacer(Modifier.height(6.dp)); if (removedCount > 0) Text("$removedCount çalışmayan kullanıcı silindi.", color = Color.Red, fontWeight = FontWeight.Bold, fontSize = 13.sp) else Text("Tüm kullanıcılar aktif.", color = Color.Green, fontSize = 13.sp) } }, confirmButton = { Button(onClick = { onDismissResult() }) { Text("TAMAM") } }, containerColor = Color(0xFF1B263B))
+            AlertDialog(onDismissRequest = { onDismissResult() }, title = { Text("Kontrol Tamamlandı", color = Color.White) }, text = { Column { Text("Tüm linkler ve bağlantı limitleri kontrol edildi.", color = Color.White, fontSize = 13.sp); Spacer(Modifier.height(6.dp)); if (removedCount > 0) Text("$removedCount çalışmayan kullanıcı silindi.", color = Color.Red, fontWeight = FontWeight.Bold, fontSize = 13.sp) else Text("Tüm kullanıcılar aktif.", color = Color.Green, fontSize = 13.sp) } }, confirmButton = { Button(onClick = { onDismissResult() }) { Text("TAMAM") } }, containerColor = Color(0xFF1B263B))
         }
     }
 }
@@ -594,8 +616,8 @@ fun AddPlaylistsScreen(onStartTest: (List<String>) -> Unit, onBack: () -> Unit) 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text("1. Linkleri yapıştır", color = Color.Gray, fontSize = 11.sp)
                 Text("2. TEST ET VE EKLE bas", color = Color.Gray, fontSize = 11.sp)
-                Text("3. Sistem test eder", color = Color.Gray, fontSize = 11.sp)
-                Text("4. Çalışanlar eklenir", color = Color.Gray, fontSize = 11.sp)
+                Text("3. Sistem linki ve limitleri test eder", color = Color.Gray, fontSize = 11.sp)
+                Text("4. Çalışanlar otomatik eklenir", color = Color.Gray, fontSize = 11.sp)
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(onClick = { if (inputText.isNotEmpty()) onStartTest(inputText.split("\n").filter { it.isNotBlank() }) }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("TEST ET VE EKLE", fontSize = 12.sp) }
             }
@@ -704,7 +726,14 @@ fun PlayerScreen(exoPlayer: ExoPlayer, channelName: String, onBackClick: () -> U
     var volume by remember { mutableStateOf(exoPlayer.volume) }
     LaunchedEffect(volume) { exoPlayer.volume = volume }
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx -> PlayerView(ctx).apply { player = exoPlayer; useController = true; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL } })
+        AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx -> 
+            PlayerView(ctx).apply { 
+                player = exoPlayer
+                useController = true
+                // DÜZELTME: RESIZE_MODE_FIT kullanılarak görüntünün orijinal en-boy oranı korunur, stretching (uzama) olmaz.
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT 
+            } 
+        })
         Row(modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBackClick) { Icon(Icons.Default.ArrowBack, "Geri", tint = Color.White) }
             Text(channelName, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -748,7 +777,7 @@ fun SettingsScreen(user: IptvUser?, channels: List<Channel>, onToggleCategory: (
             Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF181818)).padding(14.dp)) { Text("Kategori gizlemek için önce bir kullanıcı seçin ve içerik yükleyin.", color = Color.Gray, fontSize = 12.sp) }
             Spacer(modifier = Modifier.height(16.dp))
         }
-        Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF181818)).padding(14.dp)) { Column { Text("Uygulama Bilgisi", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); Text("IPTV Pro v5.0 (Premium)", color = Color.Gray, fontSize = 12.sp); Text("Netflix tarzı arayüz", color = Color.Gray, fontSize = 10.sp) } }
+        Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF181818)).padding(14.dp)) { Column { Text("Uygulama Bilgisi", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); Text("IPTV Pro v6.0 (Final Premium)", color = Color.Gray, fontSize = 12.sp); Text("Netflix tarzı arayüz, Xtream API entegrasyonu", color = Color.Gray, fontSize = 10.sp) } }
         Spacer(modifier = Modifier.height(10.dp))
         Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF181818)).padding(14.dp)) { Column { Text("Tehlikeli Bölge", color = Color(0xFFE50914), fontSize = 14.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(4.dp)); Text("Tüm verileri kalıcı olarak siler.", color = Color.Gray, fontSize = 10.sp); Spacer(Modifier.height(8.dp)); Button(onClick = onClearAll, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))) { Text("TÜM KULLANICILARI SİL", color = Color.White, fontSize = 11.sp) } } }
     }
@@ -756,25 +785,73 @@ fun SettingsScreen(user: IptvUser?, channels: List<Channel>, onToggleCategory: (
 
 fun getCurrentDateTime(): String = SimpleDateFormat("dd MMMM yyyy EEEE • HH:mm", Locale("tr")).format(Date())
 
+// DÜZELTME: Gelişmiş dizi isim ayrıştırma motoru
 fun parseSeriesName(name: String): SeriesInfo {
-    val regex = Regex("(.+?)\\s*[Ss](\\d{1,2})\\s*[Ee](\\d{1,3})")
-    val match = regex.find(name)
-    if (match != null) return SeriesInfo(match.groupValues[1].trim(), match.groupValues[2].toInt(), "Bölüm ${match.groupValues[3].padStart(2, '0')}")
-    val seasonRegex = Regex("(.+?)\\s*(?:Sezon|Season)\\s*(\\d{1,2})", RegexOption.IGNORE_CASE)
-    val seasonMatch = seasonRegex.find(name)
-    if (seasonMatch != null) return SeriesInfo(seasonMatch.groupValues[1].trim(), seasonMatch.groupValues[2].toInt(), name.substringAfter(seasonMatch.value).trim())
-    return SeriesInfo(name.trim(), 1, "")
+    // Format 1: Name S01E05 veya Name.S01E05
+    var match = Regex("(.+?)[\\s\\._-]+[Ss](\\d{1,2})[\\s\\._-]*[Ee](\\d{1,3})").find(name)
+    if (match != null) {
+        return SeriesInfo(match.groupValues[1].trim(), match.groupValues[2].toInt(), "Bölüm ${match.groupValues[3].padStart(2, '0')}")
+    }
+    // Format 2: Name Season 1 Episode 5 veya Name Sezon 1 Bölüm 5
+    match = Regex("(.+?)[\\s\\._-]+(?:Season|Sezon)[\\s\\._-]+(\\d{1,2})[\\s\\._-]+(?:Episode|Bölüm)[\\s\\._-]+(\\d{1,3})", RegexOption.IGNORE_CASE).find(name)
+    if (match != null) {
+        return SeriesInfo(match.groupValues[1].trim(), match.groupValues[2].toInt(), "Bölüm ${match.groupValues[3].padStart(2, '0')}")
+    }
+    // Format 3: Sadece "Sezon X" geçiyorsa
+    match = Regex("(.+?)[\\s\\._-]+(?:Season|Sezon)[\\s\\._-]+(\\d{1,2})", RegexOption.IGNORE_CASE).find(name)
+    if (match != null) {
+        return SeriesInfo(match.groupValues[1].trim(), match.groupValues[2].toInt(), name.substringAfter(match.value).trim().ifEmpty { "Bölüm 01" })
+    }
+    return SeriesInfo(name.trim(), 1, "Bölüm 01")
 }
 
-suspend fun testPlaylistUrl(url: String): Boolean = withContext(Dispatchers.IO) {
-    try {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 5000; connection.readTimeout = 5000; connection.requestMethod = "GET"
-        if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-            val content = connection.inputStream.bufferedReader().use { it.readText() }
-            content.contains("#EXTINF") || content.contains("m3u")
-        } else false
-    } catch (e: Exception) { false }
+// DÜZELTME: Xtream Codes API entegrasyonu ile gerçek bağlantı limiti çekme
+suspend fun testPlaylistUrl(url: String): LinkTestResult {
+    var isValid = false
+    var maxConn = 1
+    var activeConn = 0
+    
+    withContext(Dispatchers.IO) {
+        try {
+            val connection = URL(url).openConnection() as HttpURLConnection
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.requestMethod = "GET"
+            if (connection.responseCode == HttpURLConnection.HTTP_OK) {
+                val content = connection.inputStream.bufferedReader().use { it.readText() }
+                isValid = content.contains("#EXTINF") || content.contains("m3u")
+            }
+            
+            // Eğer link geçerliyse, Xtream Codes formatında mı kontrol et ve kullanıcı bilgilerini çek
+            if (isValid) {
+                val xtreamRegex = Regex("(?:http|https)://([^/]+).*?username=([^&]+).*?password=([^&]+)")
+                val match = xtreamRegex.find(url)
+                if (match != null) {
+                    val domain = match.groupValues[1]
+                    val user = match.groupValues[2]
+                    val pass = match.groupValues[3]
+                    try {
+                        val apiUrl = "http://$domain/player_api.php?username=$user&password=$pass"
+                        val apiConn = URL(apiUrl).openConnection() as HttpURLConnection
+                        apiConn.connectTimeout = 5000
+                        apiConn.readTimeout = 5000
+                        if (apiConn.responseCode == HttpURLConnection.HTTP_OK) {
+                            val response = apiConn.inputStream.bufferedReader().use { it.readText() }
+                            val json = JSONObject(response)
+                            if (json.has("user_info")) {
+                                val userInfo = json.getJSONObject("user_info")
+                                maxConn = userInfo.optInt("max_connections", 1)
+                                activeConn = userInfo.optInt("active_cons", 0)
+                            }
+                        }
+                    } catch (e: Exception) { 
+                        // Sadece düz M3U linki olabilir, sorun değil, varsayılan 1/0 kalır.
+                    }
+                }
+            }
+        } catch (e: Exception) { }
+    }
+    return LinkTestResult(isValid, maxConn, activeConn)
 }
 
 fun generateRandomFutureDate(): String = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Calendar.getInstance().apply { add(Calendar.MONTH, (1..12).random()) }.time)
