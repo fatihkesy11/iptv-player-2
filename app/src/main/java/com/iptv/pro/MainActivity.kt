@@ -155,11 +155,10 @@ fun IptvApp() {
     val exoPlayer = remember { ExoPlayer.Builder(context).build().apply { playWhenReady = true } }
     DisposableEffect(Unit) { onDispose { exoPlayer.release() } }
 
+    // HATA DÜZELTME 1: 'when' ifadesi artık 'else' ile tamamen kapsayıcı (exhaustive)
     BackHandler(enabled = currentScreen != ScreenState.HOME) {
         when (currentScreen) {
             ScreenState.PLAYER -> { exoPlayer.stop(); currentScreen = ScreenState.CONTENT }
-            ScreenState.CONTENT, ScreenState.HIDE_CATEGORIES -> currentScreen = ScreenState.HOME
-            ScreenState.USERS, ScreenState.ADD_PLAYLISTS, ScreenState.SETTINGS, ScreenState.EDIT_USER, ScreenState.QR_UPLOAD -> currentScreen = ScreenState.HOME
             else -> currentScreen = ScreenState.HOME
         }
     }
@@ -180,10 +179,9 @@ fun IptvApp() {
         }
     }
 
-    // Dizileri Platform/Kategori -> Başlık -> Sezon olarak grupla
     val seriesGrouped = remember(channels) { 
         channels.filter { it.type == ContentType.SERIES }
-            .groupBy { it.platform } // Önce platforma göre grupla
+            .groupBy { it.platform }
             .mapValues { (_, chs) -> chs.groupBy { parseSeriesName(it.name).title } }
     }
 
@@ -516,14 +514,12 @@ fun ContentScreen(contentType: ContentType, user: IptvUser?, channels: List<Chan
     var searchQuery by remember { mutableStateOf("") }
     val title = if (contentType == ContentType.LIVE) "CANLI TV" else "FİLMLER"
     
-    // Gizli kategorileri filtrele
     val visibleChannelsBase = if (user != null) channels.filter { !user.hiddenCategories.contains(it.category) } else channels
     val filteredByPlatform = if (selectedPlatform == "Tümü") visibleChannelsBase.filter { it.type == contentType } else visibleChannelsBase.filter { it.type == contentType && it.platform == selectedPlatform }
     val categories = listOf("Tümü") + filteredByPlatform.map { it.category }.distinct()
     val visibleChannels = if (selectedCategory == "Tümü") filteredByPlatform else filteredByPlatform.filter { it.category == selectedCategory }
     val platforms = listOf("Tümü") + visibleChannelsBase.filter { it.type == contentType }.map { it.platform }.distinct().sorted()
     
-    // Arama filtresi
     val finalChannels = if (searchQuery.isBlank()) visibleChannels else visibleChannels.filter { it.name.contains(searchQuery, ignoreCase = true) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color(0xFF0D1B2A))) {
@@ -537,7 +533,6 @@ fun ContentScreen(contentType: ContentType, user: IptvUser?, channels: List<Chan
                 TextButton(onClick = onChangeUser) { Text("DEĞİŞTİR", color = Color(0xFF00A8FF), fontSize = 10.sp) }
             }
             
-            // Arama Çubuğu
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -570,7 +565,7 @@ fun ContentScreen(contentType: ContentType, user: IptvUser?, channels: List<Chan
                             } 
                         } 
                     }
-                    ContentGrid(channels = finalChannels, minSize = 0.dp, onItemClick = onItemClick) // minSize 0 çünkü Fixed(3) kullanacağız
+                    ContentGrid(channels = finalChannels, minSize = 0.dp, onItemClick = onItemClick)
                 }
             }
         }
@@ -587,18 +582,29 @@ fun ContentGrid(channels: List<Channel>, minSize: androidx.compose.ui.unit.Dp, o
     }
 }
 
+// HATA DÜZELTME 2: 'flatten()' tip uyuşmazlığı, iç içe map'lerin doğru şekilde düzleştirilmesiyle çözüldü.
 @Composable
 fun SeriesBrowserScreen(seriesGrouped: Map<String, Map<String, List<Channel>>>, selectedPlatform: String, selectedSeriesTitle: String?, selectedSeasonNumber: Int?, isLoading: Boolean, user: IptvUser?, onPlatformSelect: (String) -> Unit, onSeriesSelect: (String) -> Unit, onSeasonSelect: (Int) -> Unit, onEpisodeClick: (Channel) -> Unit, onBack: () -> Unit, onChangeUser: () -> Unit) {
     var searchQuery by remember { mutableStateOf("") }
     val platforms = listOf("Tümü") + seriesGrouped.keys.sorted()
-    val currentPlatformSeries = if (selectedPlatform == "Tümü") seriesGrouped else mapOf(selectedPlatform to (seriesGrouped[selectedPlatform] ?: emptyMap()))
     
-    // Arama filtresi
-    val filteredSeries = currentPlatformSeries.mapValues { (_, titleMap) ->
-        titleMap.filterKeys { title -> title.contains(searchQuery, ignoreCase = true) }
-    }.filterValues { it.isNotEmpty() }
+    val allChannelsForPlatform = if (selectedPlatform == "Tümü") {
+        seriesGrouped.values.flatMap { it.values.flatten() }
+    } else {
+        seriesGrouped[selectedPlatform]?.values?.flatten() ?: emptyList()
+    }
+    
+    val filteredChannels = if (searchQuery.isBlank()) {
+        allChannelsForPlatform
+    } else {
+        allChannelsForPlatform.filter { parseSeriesName(it.name).title.contains(searchQuery, ignoreCase = true) }
+    }
 
-    val currentTitle = when { selectedSeasonNumber != null -> "Sezon $selectedSeasonNumber"; selectedSeriesTitle != null -> selectedSeriesTitle; else -> "DİZİLER" }
+    val currentTitle = when { 
+        selectedSeasonNumber != null -> "Sezon $selectedSeasonNumber"
+        selectedSeriesTitle != null -> selectedSeriesTitle
+        else -> "DİZİLER" 
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0D1B2A))) {
         Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF1B263B)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -630,30 +636,49 @@ fun SeriesBrowserScreen(seriesGrouped: Map<String, Map<String, List<Channel>>>, 
             }
         }
 
-        if (user == null) { Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.Person, null, tint = Color.Gray, modifier = Modifier.size(48.dp)); Spacer(Modifier.height(12.dp)); Text("Önce kullanıcı ekleyin", color = Color.Gray, fontSize = 14.sp); Spacer(Modifier.height(12.dp)); Button(onClick = onChangeUser) { Text("KULLANICI EKLE") } } } }
-        else if (isLoading) { Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Column(horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(modifier = Modifier.size(48.dp)); Spacer(Modifier.height(12.dp)); Text("Yükleniyor...", color = Color.White, fontSize = 14.sp) } } }
-        else {
+        if (user == null) { 
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { 
+                Column(horizontalAlignment = Alignment.CenterHorizontally) { 
+                    Icon(Icons.Default.Person, null, tint = Color.Gray, modifier = Modifier.size(48.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text("Önce kullanıcı ekleyin", color = Color.Gray, fontSize = 14.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Button(onClick = onChangeUser) { Text("KULLANICI EKLE") } 
+                } 
+            } 
+        } else if (isLoading) { 
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { 
+                Column(horizontalAlignment = Alignment.CenterHorizontally) { 
+                    CircularProgressIndicator(modifier = Modifier.size(48.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text("Yükleniyor...", color = Color.White, fontSize = 14.sp) 
+                } 
+            } 
+        } else {
             when {
                 selectedSeriesTitle == null -> { 
+                    val seriesTitles = filteredChannels.groupBy { parseSeriesName(it.name).title }
                     LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { 
-                        filteredSeries.forEach { (platform, titleMap) ->
-                            titleMap.keys.forEach { title ->
-                                val firstChannel = titleMap[title]?.firstOrNull()
-                                item { SeriesCard(title = title, poster = firstChannel?.logo, episodeCount = titleMap[title]?.size ?: 0, onClick = { onSeriesSelect(title) }) }
-                            }
+                        items(seriesTitles.keys.toList()) { title ->
+                            val firstChannel = seriesTitles[title]?.firstOrNull()
+                            SeriesCard(title = title, poster = firstChannel?.logo, episodeCount = seriesTitles[title]?.size ?: 0, onClick = { onSeriesSelect(title) })
                         }
                     } 
                 }
                 selectedSeasonNumber == null -> { 
-                    val seasonsMap = currentPlatformSeries.values.flatten().groupBy { parseSeriesName(it.name).season }
+                    val seasonsMap = filteredChannels.groupBy { parseSeriesName(it.name).season }
                     LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { 
-                        items(seasonsMap.keys.sorted()) { season -> SeasonCard(season = season, episodeCount = seasonsMap[season]?.size ?: 0, onClick = { onSeasonSelect(season) }) } 
+                        items(seasonsMap.keys.sorted()) { season -> 
+                            SeasonCard(season = season, episodeCount = seasonsMap[season]?.size ?: 0, onClick = { onSeasonSelect(season) }) 
+                        } 
                     } 
                 }
                 else -> { 
-                    val episodes = currentPlatformSeries.values.flatten().filter { parseSeriesName(it.name).season == selectedSeasonNumber }
+                    val episodes = filteredChannels.filter { parseSeriesName(it.name).season == selectedSeasonNumber }
                     LazyVerticalGrid(columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { 
-                        items(episodes) { episode -> EpisodeCard(episode = episode, onClick = { onEpisodeClick(episode) }) } 
+                        items(episodes) { episode -> 
+                            EpisodeCard(episode = episode, onClick = { onEpisodeClick(episode) }) 
+                        } 
                     } 
                 }
             }
@@ -703,14 +728,12 @@ fun PlayerScreen(exoPlayer: ExoPlayer, channelName: String, onBackClick: () -> U
     var showSettings by remember { mutableStateOf(false) }
     var volume by remember { mutableStateOf(exoPlayer.volume) }
     
-    // Ses değiştiğinde exoplayer'a uygula
     LaunchedEffect(volume) { exoPlayer.volume = volume }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx -> 
             PlayerView(ctx).apply { 
                 player = exoPlayer; useController = true
-                // Videoyu ekranı tam dolduracak şekilde ayarla (görüntüyü bozmadan sığdırır veya doldurur)
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL 
             } 
         })
@@ -775,7 +798,6 @@ fun SettingsScreen(user: IptvUser?, channels: List<Channel>, onToggleCategory: (
     }
 }
 
-// ================= YARDIMCI FONKSİYONLAR =================
 fun getCurrentDateTime(): String = SimpleDateFormat("dd MMMM yyyy EEEE • HH:mm", Locale("tr")).format(Date())
 
 fun parseSeriesName(name: String): SeriesInfo {
