@@ -3,19 +3,22 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- TV Ekranı -->
     <path
         android:fillColor="#FF00A8FF"
-        android:pathData="M20,28 h68 v44 h-68 z" />
+        android:pathData="M18,30 h72 v48 h-72 z" />
     <path
         android:fillColor="#FF0D1B2A"
-        android:pathData="M24,32 h60 v36 h-60 z" />
+        android:pathData="M22,34 h64 v40 h-64 z" />
+    <!-- Play Butonu -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M48,42 l16,8 l-16,8 z" />
+        android:pathData="M46,44 l20,10 l-20,10 z" />
+    <!-- TV Ayakları -->
     <path
         android:fillColor="#FF00A8FF"
-        android:pathData="M35,74 h10 v6 h-10 z" />
+        android:pathData="M34,80 h12 v6 h-12 z" />
     <path
         android:fillColor="#FF00A8FF"
-        android:pathData="M63,74 h10 v6 h-10 z" />
+        android:pathData="M62,80 h12 v6 h-12 z" />
 </vector>
